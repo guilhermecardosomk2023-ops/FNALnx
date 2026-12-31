@@ -1,0 +1,147 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 4e864d2..39e8097 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -743,7 +743,7 @@ if(PLATFORM STREQUAL "cli" OR PLATFORM STREQUAL "vita" OR PLATFORM STREQUAL "swi
+             NAME ${VITA_APP_NAME}
+         )
+     elseif (PLATFORM STREQUAL "switch")
+-        nx_generate_nacp(OUTPUT Butterscotch.nacp NAME "Butterscotch" AUTHOR "Butterscotch" VERSION "1.0.0")
++        nx_generate_nacp(OUTPUT Butterscotch.nacp NAME "Five Nights at Laila" AUTHOR "Butterscotch port" VERSION "1.0.0")
+         set(ROMFS_DIR "${CMAKE_CURRENT_BINARY_DIR}/romfs")
+         if (EXISTS "${ROMFS_DIR}" AND IS_DIRECTORY "${ROMFS_DIR}")
+             nx_create_nro(butterscotch NACP Butterscotch.nacp ROMFS "${ROMFS_DIR}")
+diff --git a/src/backends/sdl2.c b/src/backends/sdl2.c
+index e61be06..ec347dc 100644
+--- a/src/backends/sdl2.c
++++ b/src/backends/sdl2.c
+@@ -173,6 +173,14 @@ void platformSetWindowSize(int32_t width, int32_t height) {
+ 
+ void platformGetMousePos(double *xPos, double *yPos) {
+     if (!xPos || !yPos) return;
++#ifdef PLATFORM_SWITCH
++    int32_t w = 1280, h = 720;
++    platformGetScaledWindowSize(&w, &h);
++    SwitchInput_getCursor(xPos, yPos);
++    *xPos *= w;
++    *yPos *= h;
++    return;
++#endif
+     int mx = 0, my = 0;
+     SDL_GetMouseState(&mx, &my);
+     float scale = platformGetWindowScale();
+diff --git a/src/switch/main.c b/src/switch/main.c
+index 9b4d009..6703e19 100644
+--- a/src/switch/main.c
++++ b/src/switch/main.c
+@@ -43,8 +43,8 @@ int main(int argc, char* argv[]) {
+ #else
+     args.renderer = SOFTWARE;
+ #endif
+-    args.dataWinPath = hasDataWinInRomfs ? "romfs:/data.win" : "sdmc:/switch/butterscotch/data.win";
+-    args.saveFolder = "sdmc:/switch/butterscotch";
++    args.dataWinPath = hasDataWinInRomfs ? "romfs:/data.win" : "sdmc:/switch/fnalaila/data.win";
++    args.saveFolder = "sdmc:/switch/fnalaila";
+ 
+     int ret = loop(args, argv[0]);
+     freeCommandLineArgs(&args);
+diff --git a/src/switch/switch_input.c b/src/switch/switch_input.c
+index e08b030..2278eb4 100644
+--- a/src/switch/switch_input.c
++++ b/src/switch/switch_input.c
+@@ -4,12 +4,67 @@
+ 
+ #include "switch_input.h"
+ #include "platformdefs.h"
++#include "runner.h"
++#include "runner_mouse.h"
++#include "runner_keyboard.h"
+ 
+ #define SWITCH_NPAD_COUNT 8
+ 
+ static PadState pads[SWITCH_NPAD_COUNT];
+ static bool initialized = false;
+ 
++// Toque e controle viram mouse e teclado (o jogo so entende mouse + Ctrl).
++// Coordenadas guardadas na escala da tela de toque (1280x720).
++static double cursorX = 640, cursorY = 360;
++static bool mouseHeld = false, ctrlHeld = false, stickActive = false;
++static int touchFrames = 0;
++
++void SwitchInput_getCursor(double* x, double* y) {
++    *x = cursorX / 1280.0;
++    *y = cursorY / 720.0;
++}
++
++static void updatePointer(struct Runner* runner, PadState* pad) {
++    HidTouchScreenState touch = {0};
++    bool touching = hidGetTouchScreenStates(&touch, 1) && touch.count > 0;
++    u64 cur = padGetButtons(pad);
++
++    if (touching) {
++        cursorX = touch.touches[0].x;
++        cursorY = touch.touches[0].y;
++        touchFrames++;
++    } else {
++        touchFrames = 0;
++    }
++
++    // Analogico esquerdo: olha para os lados. Ao soltar, volta para o centro.
++    HidAnalogStickState l = padGetStickPos(pad, 0);
++    if (!touching && (l.x > 8000 || l.x < -8000)) {
++        cursorX = 640 + l.x / 32767.0 * 639;
++        cursorY = 360;
++        stickActive = true;
++    } else if (stickActive) {
++        if (!touching) { cursorX = 640; cursorY = 360; }
++        stickActive = false;
++    }
++
++    // O clique do toque sai um quadro depois, quando o jogo ja viu a posicao nova.
++    bool down = touchFrames >= 2 || (cur & HidNpadButton_A);
++    if (down != mouseHeld) {
++        if (down) RunnerMouse_onButtonDown(runner->mouse, GML_MB_LEFT);
++        else RunnerMouse_onButtonUp(runner->mouse, GML_MB_LEFT);
++        mouseHeld = down;
++    }
++
++    // ZL / ZR = lanterna (Ctrl)
++    bool ctrl = (cur & (HidNpadButton_ZL | HidNpadButton_ZR)) != 0;
++    if (ctrl != ctrlHeld) {
++        if (ctrl) RunnerKeyboard_onKeyDown(runner->keyboard, 17);
++        else RunnerKeyboard_onKeyUp(runner->keyboard, 17);
++        ctrlHeld = ctrl;
++    }
++}
++
+ static void mapLibnxToGml(GamepadSlot* slot, PadState* pad, u64 cur) {
+     if (cur & HidNpadButton_A) slot->buttonDown[0] = true;
+     if (cur & HidNpadButton_B) slot->buttonDown[1] = true;
+@@ -67,6 +122,7 @@ bool SwitchInput_handleEvents(struct Runner* runner) {
+         for (int i = 1; SWITCH_NPAD_COUNT > i; i++) {
+             padInitialize(&pads[i], HidNpadIdType_No1 + i);
+         }
++        hidInitializeTouchScreen();
+         initialized = true;
+     }
+ 
+@@ -86,6 +142,7 @@ bool SwitchInput_handleEvents(struct Runner* runner) {
+     }
+ 
+     runner->gamepads->connectedCount = connectedCount;
++    updatePointer(runner, &pads[0]);
+ 
+     return false;
+ }
+diff --git a/src/switch/switch_input.h b/src/switch/switch_input.h
+index 12d54ba..e1a9d62 100644
+--- a/src/switch/switch_input.h
++++ b/src/switch/switch_input.h
+@@ -5,6 +5,7 @@
+ 
+ struct Runner;
+ 
++void SwitchInput_getCursor(double* x, double* y);
+ bool SwitchInput_handleEvents(struct Runner* runner);
+ 
+ #endif
