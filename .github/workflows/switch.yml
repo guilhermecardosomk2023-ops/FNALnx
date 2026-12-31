@@ -1,0 +1,27 @@
+name: Compilar para Switch
+on: [push, workflow_dispatch]
+jobs:
+  nro:
+    runs-on: ubuntu-24.04
+    container: devkitpro/devkita64:latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: porte
+      - name: Compilar
+        shell: bash
+        env:
+          DEVKITPRO: /opt/devkitpro
+        run: |
+          apt-get update && apt-get install -y --no-install-recommends git
+          git clone https://github.com/ButterscotchRunner/Butterscotch.git motor
+          cd motor
+          git checkout cc6446dab1e79335e31cb9f6e8651d5e6f017bcd
+          git apply ../porte/switch-toque.patch
+          cmake -B build -DPLATFORM=switch -DCMAKE_BUILD_TYPE=Release
+          cmake --build build -j4
+          mv build/butterscotch.nro ../FiveNightsAtLaila.nro 2>/dev/null || mv "$(find build -name '*.nro' | head -1)" ../FiveNightsAtLaila.nro
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FiveNightsAtLaila
+          path: FiveNightsAtLaila.nro
