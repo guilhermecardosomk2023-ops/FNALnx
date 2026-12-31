@@ -18,8 +18,9 @@ jobs:
           cd motor
           git checkout cc6446dab1e79335e31cb9f6e8651d5e6f017bcd
           git apply ../porte/switch-toque.patch
+          echo 'target_link_libraries(butterscotch PRIVATE "-Wl,--start-group" -lstdc++ -lm -lnx "-Wl,--end-group")' >> CMakeLists.txt
           cmake -B build -DPLATFORM=switch -DCMAKE_BUILD_TYPE=Release
-          cmake --build build -j4
+          cmake --build build -j4 --verbose
           mv build/butterscotch.nro ../FiveNightsAtLaila.nro 2>/dev/null || mv "$(find build -name '*.nro' | head -1)" ../FiveNightsAtLaila.nro
       - uses: actions/upload-artifact@v4
         with:
